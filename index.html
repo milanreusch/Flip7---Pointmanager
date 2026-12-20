@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Flip7 - Punkteübersicht</title>
+<style>
+:root{--navy:#1f4e78;--blue:#5b9bd5;--bg:#f3f6fa;--line:#cbd5e1}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:#172033}
+header{background:var(--navy);color:white;padding:16px}h1{margin:0;font-size:22px}main{padding:12px}
+.settings{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.card{background:white;border-radius:12px;padding:10px;box-shadow:0 2px 8px #0001}
+label{display:block;font-size:12px;color:#526176;margin-bottom:4px}.settings label{min-height:2.6em;line-height:1.3}input{width:100%;font-size:16px;border:1px solid var(--line);border-radius:8px;padding:9px;background:white}
+.tablewrap{overflow:auto;background:white;border-radius:12px;box-shadow:0 2px 8px #0001}table{border-collapse:collapse;min-width:680px;width:100%}th,td{border-bottom:1px solid #e5eaf0;padding:7px;text-align:center}th{background:#edf3f8;position:sticky;top:0;z-index:2}th:first-child,td:first-child{position:sticky;left:0;background:#fff}th:first-child{z-index:3;background:#edf3f8}.total{background:#eaf4e4;font-weight:700}.winner{background:#c6e0b4!important}
+.actions{display:flex;gap:8px;margin-top:10px}button{border:0;border-radius:8px;padding:10px 12px;font-size:15px;font-weight:700}button.primary{background:var(--blue);color:white}button.secondary{background:white;border:1px solid var(--line)}
+.name input{padding:5px;text-align:center;font-weight:700}.roundinput{min-width:78px}.history-points{font-size:12px;line-height:1.4;color:#526176;overflow-wrap:anywhere}.note{display:block;font-size:12px;color:#64748b;margin:8px 2px}
+.leaderboard{margin-bottom:12px}.leaderboard h2{font-size:17px;margin:0 0 8px}.leaderboard ol{list-style:none;padding:0;margin:0}.leaderboard li{display:flex;justify-content:space-between;padding:7px 2px;border-top:1px solid #e5eaf0}.leaderboard .place{font-weight:700;color:var(--navy)}
+#celebration{position:fixed;inset:0;z-index:10;pointer-events:none;display:none;overflow:hidden}#celebration.show{display:block;pointer-events:auto;background:#10253a55;cursor:pointer}#celebrationMessage{position:absolute;top:50%;left:50%;width:max-content;max-width:calc(100vw - 24px);transform:translate(-50%,-50%);opacity:0;background:#1f4e78;color:white;padding:16px;border-radius:16px;text-align:center;font-size:clamp(16px,5vw,22px);line-height:1.3;font-weight:800;box-shadow:0 8px 30px #0004;white-space:normal;overflow-wrap:anywhere}#celebration.show #celebrationMessage{opacity:1;animation:victoryPulse .8s ease-in-out infinite alternate}.confetti{position:absolute;top:-20px;width:10px;height:16px;animation:confettiFall 2.1s linear infinite}
+@keyframes victoryPulse{to{transform:translate(-50%,-50%) scale(1.08)}}@keyframes confettiFall{to{transform:translateY(110vh) rotate(720deg)}}
+@media(prefers-reduced-motion:reduce){.confetti{display:none}#celebration.show #celebrationMessage{animation:none;opacity:1}}
+</style>
+</head>
+<body>
+<header><h1>Flip7 - Punkteübersicht</h1></header>
+<main>
+<div class="settings">
+ <div class="card"><label for="target">Zielpunkte</label><input id="target" type="number" min="0" value="200"></div>
+ <div class="card"><label for="playerCount">Spielerzahl fürs nächste Spiel</label><input id="playerCount" type="number" min="1" max="20" step="1" value="4" inputmode="numeric"><small class="note">Beim Zurücksetzen der Punkte wird diese Spielerzahl für die nächste Runde übernommen.</small></div>
+</div>
+<section class="card leaderboard" aria-live="polite">
+ <h2>Platzierung</h2>
+ <ol id="leaderboard"></ol>
+</section>
+<div class="tablewrap">
+<table id="scoreTable">
+<thead><tr id="headRow"></tr></thead>
+<tbody id="body"></tbody>
+</table>
+</div>
+<div class="actions">
+<button class="primary" id="addRound">+ Neue Runde</button>
+<button class="secondary" id="reset">Zurücksetzen</button>
+</div>
+<p class="note">Die neueste Runde steht oben und ist bearbeitbar. Mit „Neue Runde“ wird sie abgeschlossen und der Gewinner anhand des höchsten Gesamtstands über dem Zielwert ermittelt.</p>
+</main>
+<div id="celebration" role="button" tabindex="0" aria-label="Siegesanimation schließen"><div id="celebrationMessage"></div></div>
+<script>
+let names=['Spieler 1','Spieler 2','Spieler 3','Spieler 4'];
+let rounds=[];
+let winnerIndices=[];
+let pendingWinnerIndices=[];
+let pendingWinnerScore=0;
+let audioContext;
+function load(){
+ try{
+  let saved=JSON.parse(localStorage.flip7v2||'null');
+  if(saved){
+   rounds=Array.isArray(saved.rounds)?saved.rounds:[];
+   if(Array.isArray(saved.names)&&saved.names.length)names=saved.names;
+   document.querySelector('#target').value=saved.target||200;
+   document.querySelector('#playerCount').value=saved.playerCount||names.length;
+   winnerIndices=Array.isArray(saved.winnerIndices)?saved.winnerIndices:[];
+   pendingWinnerIndices=Array.isArray(saved.pendingWinnerIndices)?saved.pendingWinnerIndices:[];
+   pendingWinnerScore=Number(saved.pendingWinnerScore)||0;
+  }
+ }catch(error){console.error('Gespeicherte Spielstände konnten nicht geladen werden.',error)}
+}
+function save(){
+ localStorage.flip7v2=JSON.stringify({names,target:document.querySelector('#target').value,playerCount:document.querySelector('#playerCount').value,rounds,winnerIndices,pendingWinnerIndices,pendingWinnerScore});
+}
+function playVictorySound(){
+ let AudioContextClass=window.AudioContext||window.webkitAudioContext;
+ if(!AudioContextClass)return;
+ audioContext ||= new AudioContextClass();
+ if(audioContext.state==='suspended')audioContext.resume();
+ let now=audioContext.currentTime;
+ [523.25,659.25,783.99,1046.5].forEach((frequency,index)=>{
+  let oscillator=audioContext.createOscillator(),gain=audioContext.createGain(),start=now+index*.13;
+  oscillator.type='sine';oscillator.frequency.value=frequency;
+  gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(.16,start+.025);gain.gain.exponentialRampToValueAtTime(.0001,start+.28);
+  oscillator.connect(gain);gain.connect(audioContext.destination);oscillator.start(start);oscillator.stop(start+.3);
+ });
+}
+function dismissCelebration(){
+ document.querySelector('#celebration').classList.remove('show');
+ if(pendingWinnerIndices.length){
+  winnerIndices=pendingWinnerIndices;pendingWinnerIndices=[];pendingWinnerScore=0;
+  save();names.forEach((name,index)=>updateTotals(index));updateRoundButton();
+ }
+}
+function celebrate(playerNames,score){
+ let overlay=document.querySelector('#celebration'),message=document.querySelector('#celebrationMessage');
+ message.textContent=`🏆 ${playerNames.join(' und ')} ${playerNames.length===1?'erreicht':'erreichen'} ${score} Punkte! Tippen zum Schließen`;
+ overlay.replaceChildren(message);
+ for(let i=0;i<36;i++){
+  let piece=document.createElement('span');
+  piece.className='confetti';piece.style.left=`${Math.random()*100}%`;piece.style.backgroundColor=['#f6c445','#5b9bd5','#e26b5b','#68b984','#aa78c2'][i%5];piece.style.animationDelay=`${Math.random()*.45}s`;
+  overlay.appendChild(piece);
+ }
+ overlay.classList.add('show');
+ playVictorySound();
+}
+function updateRoundButton(){
+ let button=document.querySelector('#addRound'),hasWinner=winnerIndices.length>0||pendingWinnerIndices.length>0;
+ button.disabled=hasWinner;button.textContent=winnerIndices.length?'Spiel beendet':'+ Neue Runde';
+}
+function getScoreTotal(playerIndex,roundCount=rounds.length){
+ return rounds.slice(0,roundCount).reduce((sum,round)=>sum+(Number(round[playerIndex])||0),0);
+}
+function determineRoundWinner(){
+ let target=Number(document.querySelector('#target').value)||0;
+ if(target<=0)return {indices:[],score:0};
+ let currentRoundIndex=rounds.length-1;
+ let candidates=names.map((name,index)=>({
+  index,
+  before:getScoreTotal(index,currentRoundIndex),
+  total:getScoreTotal(index)
+ })).filter(player=>player.before<target&&player.total>=target);
+ if(!candidates.length)return {indices:[],score:0};
+ let score=Math.max(...candidates.map(player=>player.total));
+ return {indices:candidates.filter(player=>player.total===score).map(player=>player.index),score};
+}
+function renderLeaderboard(){
+ let totals=names.map((name,index)=>({name,score:getScoreTotal(index),index}));
+ totals.sort((a,b)=>b.score-a.score||a.index-b.index);
+ let list=document.querySelector('#leaderboard');list.replaceChildren();
+ totals.forEach((player,index)=>{
+  let item=document.createElement('li'),place=document.createElement('span'),score=document.createElement('span');
+  let rank=index>0&&player.score===totals[index-1].score?Number(list.lastElementChild.dataset.rank):index+1;
+  item.dataset.rank=rank;place.className='place';place.textContent=`${rank}. ${winnerIndices.includes(player.index)?'Gewinner! ':''}${player.name}`;score.textContent=`${player.score} Punkte`;
+  item.append(place,score);list.appendChild(item);
+ });
+}
+function updateTotals(playerIndex){
+ let target=+(document.querySelector('#target').value||0),total=0;
+ rounds.forEach((round,index)=>{
+  let score=round[playerIndex]??'';
+  total+=score===''?0:+score;
+  let totalCell=document.querySelector(`[data-round-row="${index}"] [data-total-player="${playerIndex}"]`);
+  totalCell.textContent=total;
+  totalCell.classList.toggle('winner',target>0&&winnerIndices.includes(playerIndex)&&total>=target);
+ });
+ renderLeaderboard();
+}
+function render(){
+ let head=document.querySelector('#headRow');head.replaceChildren();
+ let roundHeading=document.createElement('th');roundHeading.textContent='Runde';head.appendChild(roundHeading);
+ names.forEach((name,index)=>{
+  let th=document.createElement('th'),nameWrap=document.createElement('div'),nameInput=document.createElement('input'),label=document.createElement('div');
+  nameWrap.className='name';nameInput.value=name;label.textContent='Punkte / Gesamt';
+  nameInput.oninput=()=>{names[index]=nameInput.value;save();renderLeaderboard()};
+  nameWrap.appendChild(nameInput);th.append(nameWrap,label);head.appendChild(th);
+ });
+ let body=document.querySelector('#body');body.replaceChildren();
+ let currentIndex=rounds.length-1;
+ [...rounds.keys()].reverse().forEach(index=>{
+  let row=document.createElement('tr'),roundCell=document.createElement('td');
+  row.dataset.roundRow=index;roundCell.textContent=index+1;row.appendChild(roundCell);
+  names.forEach((name,playerIndex)=>{
+   let td=document.createElement('td'),total=document.createElement('div');total.className='total';total.dataset.totalPlayer=playerIndex;
+   if(index===currentIndex&&!winnerIndices.length&&!pendingWinnerIndices.length){
+    let input=document.createElement('input');input.className='roundinput';input.type='text';input.inputMode='numeric';input.pattern='[0-9]*';input.autocomplete='off';input.value=rounds[index][playerIndex]??'';
+    input.oninput=()=>{
+     let clean=input.value.replace(/\D/g,'');if(clean!==input.value)input.value=clean;
+     rounds[index][playerIndex]=clean;save();updateTotals(playerIndex);
+    };
+    td.append(input,total);
+   }else{
+    let points=document.createElement('div');points.className='history-points';points.textContent=rounds[index][playerIndex]===''||rounds[index][playerIndex]==null?'–':rounds[index][playerIndex];
+    td.append(points,total);
+   }
+   row.appendChild(td);
+  });
+  body.appendChild(row);
+ });
+ names.forEach((name,index)=>updateTotals(index));
+ renderLeaderboard();updateRoundButton();save();
+}
+load();
+if(!rounds.length)rounds.push(Array(names.length).fill(''));
+document.querySelector('#target').oninput=()=>{save();names.forEach((name,index)=>updateTotals(index))};
+document.querySelector('#playerCount').oninput=save;
+document.querySelector('#addRound').onclick=()=>{
+ if(winnerIndices.length||pendingWinnerIndices.length)return;
+ let result=determineRoundWinner();
+ if(result.indices.length){
+  pendingWinnerIndices=result.indices;pendingWinnerScore=result.score;save();render();
+  celebrate(result.indices.map(index=>names[index]),result.score);
+ }else{
+  rounds.push(Array(names.length).fill(''));save();render();window.scrollTo(0,0);
+ }
+};
+document.querySelector('#reset').onclick=()=>{
+ let requested=Number(document.querySelector('#playerCount').value);
+ if(!Number.isInteger(requested)||requested<1||requested>20){alert('Bitte eine Spielerzahl zwischen 1 und 20 eingeben.');return}
+ if(confirm(`Alle Punkte löschen und ein neues Spiel mit ${requested} Spieler${requested===1?'':'n'} starten?`)){
+  if(requested!==names.length)names=Array.from({length:requested},(_,i)=>`Spieler ${i+1}`);
+  rounds=[Array(names.length).fill('')];winnerIndices=[];pendingWinnerIndices=[];pendingWinnerScore=0;dismissCelebration();save();render();
+ }
+};
+document.querySelector('#celebration').onclick=dismissCelebration;
+document.querySelector('#celebration').onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();dismissCelebration()}};
+render();
+if(pendingWinnerIndices.length)celebrate(pendingWinnerIndices.map(index=>names[index]),pendingWinnerScore);
+</script>
+</body>
+</html>
